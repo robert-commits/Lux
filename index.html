@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VoltVia – rotas para scooter elétrica</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;700&display=swap">
+<style>
+:root{--bg:#fff;--ink:#12263a;--soft:#e8eef2;--go:#00796b;--volt:#c8f031;--warn:#c0392b;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#14222f;--ink:#eef4f7;--soft:#243747;color-scheme:dark}}
+*{box-sizing:border-box}html,body{margin:0;height:100%;font:500 16px Barlow,system-ui,sans-serif;color:var(--ink)}
+#map{position:fixed;inset:0}
+.panel{position:fixed;left:8px;right:8px;z-index:1000;max-width:520px;margin:auto;background:var(--bg);border-radius:18px;padding:12px;box-shadow:0 4px 18px #0004}
+#top{top:calc(8px + env(safe-area-inset-top))}
+#bottom{bottom:calc(20px + env(safe-area-inset-bottom))}
+input,button,select{font:inherit;color:var(--ink);background:var(--soft);border:0;border-radius:12px;padding:10px 12px;min-height:44px}
+button{font-weight:700;cursor:pointer}.go{background:var(--go);color:#fff}
+.row{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}.row:first-child{margin-top:0}.grow{flex:1;min-width:0}
+#results button{display:block;width:100%;text-align:left;margin-top:6px;font-weight:500}
+#turn{font-size:22px;font-weight:700}#eta{font-size:30px;font-weight:700}
+#bar{height:10px;border-radius:5px;background:var(--soft);overflow:hidden;margin-top:6px}#fill{height:100%;width:0;background:var(--volt)}
+label{font-size:14px}label input{width:76px;display:block}
+[hidden]{display:none!important}
+.me{width:22px;height:22px;border-radius:50%;background:var(--volt);border:4px solid #12263a}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="panel" id="top">
+  <div id="turn" hidden></div>
+  <div id="search">
+    <div class="row">
+      <input id="q" class="grow" placeholder="Para onde vamos?" enterkeyhint="search">
+      <button id="find" class="go">Buscar</button>
+    </div>
+    <div class="row">
+      <button id="home">Ir para casa</button>
+      <button id="cfgBtn">Minha scooter</button>
+    </div>
+    <div id="cfg" class="row" hidden>
+      <label>Autonomia (km)<input id="range" type="number" min="1" value="50"></label>
+      <label>Bateria (%)<input id="batt" type="number" min="0" max="100" value="100"></label>
+      <label>Máx. (km/h)<input id="speed" type="number" min="20" max="120" value="50"></label>
+    </div>
+    <div id="results"></div>
+  </div>
+  <div id="msg" role="status"></div>
+</div>
+
+<div class="panel" id="bottom">
+  <div id="info" hidden>
+    <div class="row"><span id="eta" class="grow"></span><button id="alt">Outra rota</button></div>
+    <div id="battTxt"></div><div id="bar"><div id="fill"></div></div>
+    <div class="row">
+      <button id="start" class="go grow">Iniciar</button>
+      <button id="save">Salvar como casa</button>
+      <button id="cancel">Cancelar</button>
+    </div>
+  </div>
+  <div class="row">
+    <select id="kind" class="grow"><option>Buraco</option><option>Obra</option><option>Alagamento</option><option>Via perigosa</option><option>Tomada para recarga</option></select>
+    <button id="report">Marcar aqui</button>
+    <button id="center">Centralizar</button>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const map=L.map('map',{zoomControl:false,tapHold:true}).setView([-23.03,-46.975],13);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+map.attributionControl.setPosition('bottomleft');
+let me,meMark,dest,routes=[],sel=0,line,pin,nav=false,follow=true,off=0,said='',lastCalc=0,lock,req=0;
+const say=t=>$('msg').textContent=t;
+const speak=t=>{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang='pt-BR';speechSynthesis.speak(u)}};
+
+for(const id of ['range','batt','speed']){
+  $(id).value=load(id,$(id).value);
+  $(id).onchange=()=>{store(id,$(id).value);if(dest&&id==='speed')calc();else if(routes.length)show()};
+}
+
+const meters=(a,b)=>map.distance(a,b);
+function decode(s){let i=0,p=[0,0],out=[];while(i<s.length){for(let k=0;k<2;k++){let r=0,h=0,b;do{b=s.charCodeAt(i++)-63;r|=(b&31)<<h;h+=5}while(b>=32);p[k]+=r&1?~(r>>1):r>>1}out.push([p[0]/1e6,p[1]/1e6])}return out}
+
+async function calc(){
+  if(!dest)return;
+  const from=me||map.getCenter(),id=++req;lastCalc=Date.now();
+  say('Calculando rota…');
+  const body={locations:[{lat:from.lat,lon:from.lng},{lat:dest.lat,lon:dest.lng}],costing:'motor_scooter',
+    costing_options:{motor_scooter:{top_speed:Math.min(120,Math.max(20,+$('speed').value||50)),use_primary:0.2,use_hills:0.3}},
+    alternates:2,directions_options:{language:'pt-BR',units:'kilometers'}};
+  try{
+    const r=await fetch('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(body)));
+    if(!r.ok)throw 0;
+    const d=await r.json();
+    if(id!==req)return;
+    routes=[d.trip,...(d.alternates||[]).map(a=>a.trip)].map(t=>({...t.summary,pts:decode(t.legs[0].shape),steps:t.legs[0].maneuvers}));
+    sel=0;off=0;said='';show();
+    say(me?'':'Sem GPS: a rota parte do centro do mapa.');
+  }catch{if(id===req)say('Não foi possível calcular a rota. Tente de novo.')}
+}
+
+function show(){
+  const r=routes[sel];
+  line?.remove();line=L.polyline(r.pts,{color:'#00796b',weight:7}).addTo(map);
+  if(!nav)map.fitBounds(line.getBounds(),{paddingTopLeft:[30,170],paddingBottomRight:[30,240]});
+  $('info').hidden=false;$('alt').hidden=nav||routes.length<2;
+  $('eta').textContent=`${Math.round(r.time/60)} min, ${r.length.toFixed(1)} km`;
+  const range=+$('range').value||1,left=Math.round(+$('batt').value-r.length/range*100);
+  $('battTxt').textContent=left<0?'Bateria insuficiente para chegar. Recarregue antes.':`Chegada com cerca de ${left}% de bateria${left<20?' (margem baixa)':''}`;
+  $('battTxt').style.color=left<20?'var(--warn)':'';
+  $('fill').style.width=Math.max(0,Math.min(100,left))+'%';
+}
+
+function setDest(ll){
+  dest=L.latLng(ll);pin?.remove();pin=L.marker(dest).addTo(map);
+  $('results').replaceChildren();calc();
+}
+map.on('contextmenu',e=>{if(!nav)setDest(e.latlng)});
+
+async function search(){
+  const q=$('q').value.trim();if(!q)return;
+  say('Buscando…');
+  const c=me||map.getCenter();
+  try{
+    const u=new URLSearchParams({format:'json',limit:4,countrycodes:'br','accept-language':'pt-BR',q,viewbox:[c.lng-.3,c.lat+.3,c.lng+.3,c.lat-.3].join()});
+    const list=await (await fetch('https://nominatim.openstreetmap.org/search?'+u)).json();
+    say(list.length?'':'Nada encontrado. Inclua a cidade ou segure o dedo no mapa.');
+    $('results').replaceChildren(...list.map(p=>{const b=document.createElement('button');b.textContent=p.display_name;b.onclick=()=>setDest([+p.lat,+p.lon]);return b}));
+  }catch{say('A busca falhou. Verifique a internet.')}
+}
+$('find').onclick=search;
+$('q').onkeydown=e=>{if(e.key==='Enter'){e.target.blur();search()}};
+$('cfgBtn').onclick=()=>$('cfg').hidden=!$('cfg').hidden;
+$('home').onclick=()=>{const h=load('home');h?setDest(h):say('Escolha um destino e toque em “Salvar como casa”.')};
+$('save').onclick=()=>{store('home',dest);say('Casa salva.')};
+$('alt').onclick=()=>{sel=(sel+1)%routes.length;show()};
+
+async function setNav(on){
+  nav=on;follow=true;
+  $('search').hidden=on;$('turn').hidden=!on;$('start').hidden=on;$('save').hidden=on;
+  $('cancel').textContent=on?'Encerrar':'Cancelar';$('alt').hidden=on||routes.length<2;
+  if(on){speak('Rota iniciada');if(me){map.setView(me,17);guide()}try{lock=await navigator.wakeLock.request('screen')}catch{}}
+  else lock?.release();
+}
+$('start').onclick=()=>setNav(true);
+$('cancel').onclick=()=>{if(nav)return setNav(false);req++;dest=null;routes=[];line?.remove();pin?.remove();$('info').hidden=true;say('')};
+
+function guide(){
+  const r=routes[sel];if(!r)return;
+  let i=0,best=1e9;
+  r.pts.forEach((p,k)=>{const d=meters(me,p);if(d<best){best=d;i=k}});
+  if(meters(me,dest)<30){speak('Você chegou');say('Você chegou.');return setNav(false)}
+  off=best>60?off+1:0;
+  if(off>3&&Date.now()-lastCalc>15000){speak('Recalculando');return calc()}
+  const s=r.steps.find(s=>s.begin_shape_index>i);if(!s)return;
+  const d=meters(me,r.pts[s.begin_shape_index]);
+  $('turn').textContent=`${d<1000?Math.round(d/10)*10+' m':(d/1000).toFixed(1)+' km'}: ${s.instruction}`;
+  const key=s.begin_shape_index+(d<50?'now':d<250?'soon':'');
+  if(d<250&&key!==said){said=key;speak(d<50?s.instruction:`Em ${Math.round(d/10)*10} metros, ${s.instruction}`)}
+}
+
+navigator.geolocation?.watchPosition(g=>{
+  if(g.coords.accuracy>100&&me)return;
+  const first=!me;me=L.latLng(g.coords.latitude,g.coords.longitude);
+  meMark?meMark.setLatLng(me):meMark=L.marker(me,{icon:L.divIcon({className:'me',iconSize:[22,22]})}).addTo(map);
+  if(first&&!dest)map.setView(me,16);
+  if(nav){if(follow)map.setView(me);guide()}
+},()=>say('Ative a localização para navegar.'),{enableHighAccuracy:true});
+map.on('dragstart',()=>follow=false);
+$('center').onclick=()=>{follow=true;me?map.setView(me,17):say('Ainda sem sinal de GPS.')};
+document.addEventListener('visibilitychange',async()=>{if(nav&&!document.hidden)try{lock=await navigator.wakeLock.request('screen')}catch{}});
+
+let marks=load('marks',[]);
+function drawMark(m){
+  const el=document.createElement('button');el.textContent='Remover: '+m.k;
+  const c=L.circleMarker(m.ll,{radius:9,color:'#12263a',fillColor:m.k.startsWith('Tomada')?'#c8f031':'#ff8a00',fillOpacity:1}).addTo(map).bindPopup(el);
+  el.onclick=()=>{c.remove();marks=marks.filter(x=>x!==m);store('marks',marks)};
+}
+marks.forEach(drawMark);
+$('report').onclick=()=>{
+  if(!me)return say('Preciso do GPS para marcar.');
+  const m={k:$('kind').value,ll:me};marks.push(m);store('marks',marks);drawMark(m);say(m.k+' marcado.');
+};
+</script>
+</body>
+</html>
