@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VoltVia – rotas para scooter elétrica</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700;800&display=swap">
+<style>
+:root{--card:#fff;--ink:#0b1b3a;--soft:#eef1fb;--mute:#5b6785;--blue:#2f45ff;--volt:#c8f031;--warn:#d92d3a;--night:#0b1b3a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--card:#121f3d;--ink:#f2f5ff;--soft:#1e2d52;--mute:#a9b4d4;color-scheme:dark}
+}
+*{box-sizing:border-box}html,body{margin:0;height:100%;font:500 15px Sora,system-ui,sans-serif;color:var(--ink)}
+#map{position:fixed;inset:0}
+.wrap{position:fixed;left:10px;right:10px;z-index:1000;max-width:480px;margin:auto;pointer-events:none}
+.wrap>*{pointer-events:auto}
+#top{top:calc(10px + env(safe-area-inset-top))}
+#bottom{bottom:calc(22px + env(safe-area-inset-bottom))}
+input,button{font:inherit;color:var(--ink);background:var(--soft);border:0;border-radius:14px;padding:10px 14px;min-height:48px}
+button{font-weight:700;cursor:pointer;transition:transform .1s}button:active{transform:scale(.95)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.card{background:var(--card);border-radius:26px;padding:12px;box-shadow:0 10px 30px #0b1b3a40}
+.go{background:var(--blue);color:#fff}
+.row{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}.row:first-child{margin-top:0}.grow{flex:1;min-width:0}
+.pill{border-radius:999px;font-size:13px}
+#q{border-radius:999px;background:transparent;font-size:17px}
+#find{border-radius:999px}
+#results button{display:block;width:100%;text-align:left;margin-top:6px;font-weight:500;font-size:13px}
+label{font-size:12px;color:var(--mute);flex:1}label input{width:100%;display:block;margin-top:4px}
+#turn{display:flex;gap:14px;align-items:center;background:var(--night);color:#fff;border-radius:26px;padding:14px 18px}
+#arrow{font-size:52px;line-height:1;color:var(--volt)}#dist{font-size:32px;font-weight:800}
+#msg{margin-top:8px;width:fit-content;max-width:100%;background:var(--night);color:#fff;border-radius:14px;padding:8px 14px;font-size:13px}#msg:empty{display:none}
+#float{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:10px;pointer-events:none}
+#float>*{pointer-events:auto}
+#speedo{width:78px;height:78px;border-radius:50%;background:var(--night);border:5px solid var(--volt);color:#fff;display:grid;place-content:center;text-align:center;font-size:11px}
+#speedo b{display:block;font-size:26px;line-height:1}
+.fabs{display:grid;gap:10px}.fab{width:58px;height:58px;padding:0;border-radius:20px;background:var(--card);font-size:24px;box-shadow:0 6px 18px #0b1b3a40}
+#report{background:var(--volt);color:var(--night)}
+#marks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+#marks button{font-size:12px;font-weight:500;padding:8px}#marks span{display:block;font-size:26px}
+#eta{font-size:36px;font-weight:800;letter-spacing:-1px}#km{color:var(--mute);margin-right:auto}
+#battTxt{margin-top:10px;font-size:13px}
+#bar{height:14px;border-radius:9px;background:var(--soft);overflow:hidden;margin-top:6px}#fill{height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--volt))}
+#start{font-size:18px;min-height:56px}
+[hidden]{display:none!important}
+.me{width:40px;height:46px;background:#2f45ff;clip-path:polygon(50% 0,100% 100%,50% 76%,0 100%);filter:drop-shadow(0 0 2px #fff)}
+.hz{width:40px;height:40px;border-radius:14px;background:#fff;display:grid;place-content:center;font-size:22px;box-shadow:0 8px 12px #0006}
+.card{background:color-mix(in srgb,var(--card) 86%,transparent);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid #ffffff40}
+.go{background:linear-gradient(135deg,#2f45ff,#7a2fff)}
+#speedo{box-shadow:0 0 22px #c8f03199}
+.maplibregl-popup-content{color:#0b1b3a}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="wrap" id="top">
+  <div id="turn" hidden><div id="arrow">↑</div><div><div id="dist"></div><div id="instr"></div></div></div>
+  <div id="search" class="card">
+    <div class="row">
+      <input id="q" class="grow" aria-label="Destino" placeholder="Para onde vamos?" enterkeyhint="search">
+      <button id="find" class="go">Buscar</button>
+    </div>
+    <div class="row">
+      <button id="home" class="pill">🏠 Ir para casa</button>
+      <button id="cfgBtn" class="pill">🛵 Minha scooter</button>
+    </div>
+    <div id="cfg" class="row" hidden>
+      <label>Autonomia (km)<input id="range" type="number" min="1" value="50"></label>
+      <label>Bateria (%)<input id="batt" type="number" min="0" max="100" value="100"></label>
+      <label>Máx. (km/h)<input id="speed" type="number" min="20" max="120" value="50"></label>
+      <label style="flex-basis:100%">Chave TomTom (trânsito real)<input id="tt" type="password" autocomplete="off" placeholder="Cole sua chave"></label>
+    </div>
+    <div class="row" style="width:100%"></div>
+    <div id="results"></div>
+  </div>
+  <div id="msg" role="status"></div>
+</div>
+
+<div class="wrap" id="bottom">
+  <div id="float">
+    <div id="speedo"><b id="kmh">0</b>km/h</div>
+    <div class="fabs">
+      <button id="view" class="fab" aria-label="Alternar 2D e 3D">2D</button>
+      <button id="center" class="fab" aria-label="Centralizar">🎯</button>
+      <button id="report" class="fab" aria-label="Marcar alerta">⚠️</button>
+    </div>
+  </div>
+  <div id="marks" class="card" hidden>
+    <button data-k="Buraco"><span>🕳️</span>Buraco</button>
+    <button data-k="Obra"><span>🚧</span>Obra</button>
+    <button data-k="Alagamento"><span>🌊</span>Alagamento</button>
+    <button data-k="Via perigosa"><span>⛔</span>Via perigosa</button>
+    <button data-k="Tomada para recarga"><span>🔌</span>Recarga</button>
+  </div>
+  <div id="info" class="card" hidden>
+    <div class="row"><span id="eta"></span><span id="km"></span><button id="alt" class="pill">Outra rota</button></div>
+    <div id="battTxt"></div><div id="bar"><div id="fill"></div></div>
+    <div class="row">
+      <button id="start" class="go grow">Iniciar</button>
+      <button id="save">Salvar casa</button>
+      <button id="cancel">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const store=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const dark=matchMedia('(prefers-color-scheme:dark)').matches;
+const map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/'+(dark?'dark':'liberty'),center:[-46.975,-23.03],zoom:15,pitch:60,bearing:-15,maxPitch:70,attributionControl:false});
+map.addControl(new maplibregl.AttributionControl({compact:true,customAttribution:'Trânsito © TomTom'}),'bottom-left');
+let me,meMark,dest,routes=[],sel=0,pin,nav=false,follow=true,off=0,said='',lastCalc=0,lock,req=0,ready=false,head=0;
+const say=t=>$('msg').textContent=t;
+const speak=t=>{if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(t);u.lang='pt-BR';speechSynthesis.speak(u)}};
+const meters=(a,b)=>new maplibregl.LngLat(a.lng,a.lat).distanceTo(new maplibregl.LngLat(b.lng,b.lat));
+const geo=r=>({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:r?r.pts.map(p=>[p.lng,p.lat]):[]}});
+const firstLabel=()=>map.getStyle().layers.find(l=>l.type==='symbol')?.id;
+
+function traffic(){
+  const key=load('tt','');
+  if(!ready)return;
+  if(map.getLayer('tt')){map.removeLayer('tt');map.removeSource('tt')}
+  if(!key)return;
+  map.addSource('tt',{type:'raster',tileSize:256,tiles:[`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&t=${Date.now()}`]});
+  map.addLayer({id:'tt',type:'raster',source:'tt'},map.getLayer('route-edge')?'route-edge':firstLabel());
+}
+map.on('load',()=>{
+  ready=true;
+  if(!map.getLayer('building-3d')&&map.getSource('openmaptiles'))map.addLayer({id:'b3d',type:'fill-extrusion',source:'openmaptiles','source-layer':'building',minzoom:14,
+    paint:{'fill-extrusion-color':dark?'#24345c':'#cfd6ee','fill-extrusion-height':['coalesce',['get','render_height'],6],'fill-extrusion-opacity':.85}},firstLabel());
+  map.addSource('route',{type:'geojson',data:geo(routes[sel])});
+  for(const [id,color,width] of [['route-edge','#fff',14],['route','#2f45ff',9]])
+    map.addLayer({id,type:'line',source:'route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':color,'line-width':width}},firstLabel());
+  traffic();
+});
+setInterval(()=>{if(!document.hidden)traffic()},180000);
+
+for(const id of ['range','batt','speed']){
+  $(id).value=load(id,$(id).value);
+  $(id).onchange=()=>{store(id,$(id).value);if(dest&&id==='speed')calc();else if(routes.length)show()};
+}
+$('tt').value=load('tt','');
+$('tt').onchange=()=>{store('tt',$('tt').value.trim());traffic()};
+
+function decode(s){let i=0,p=[0,0],out=[];while(i<s.length){for(let k=0;k<2;k++){let r=0,h=0,b;do{b=s.charCodeAt(i++)-63;r|=(b&31)<<h;h+=5}while(b>=32);p[k]+=r&1?~(r>>1):r>>1}out.push({lat:p[0]/1e6,lng:p[1]/1e6})}return out}
+
+async function calc(){
+  if(!dest)return;
+  const from=me||map.getCenter(),id=++req;lastCalc=Date.now();
+  say('Calculando rota…');
+  const body={locations:[{lat:from.lat,lon:from.lng},{lat:dest.lat,lon:dest.lng}],costing:'motor_scooter',
+    costing_options:{motor_scooter:{top_speed:Math.min(120,Math.max(20,+$('speed').value||50)),use_primary:0.2,use_hills:0.3}},
+    alternates:2,directions_options:{language:'pt-BR',units:'kilometers'}};
+  try{
+    const r=await fetch('https://valhalla1.openstreetmap.de/route?json='+encodeURIComponent(JSON.stringify(body)));
+    if(!r.ok)throw 0;
+    const d=await r.json();
+    if(id!==req)return;
+    routes=[d.trip,...(d.alternates||[]).map(a=>a.trip)].map(t=>({...t.summary,pts:decode(t.legs[0].shape),steps:t.legs[0].maneuvers}));
+    sel=0;off=0;said='';show();
+    say(me?'':'Sem GPS: a rota parte do centro do mapa.');
+  }catch{if(id===req)say('Não foi possível calcular a rota. Tente de novo.')}
+}
+
+function show(){
+  const r=routes[sel];
+  map.getSource('route')?.setData(geo(r));
+  if(!nav){const b=new maplibregl.LngLatBounds();r.pts.forEach(p=>b.extend([p.lng,p.lat]));map.fitBounds(b,{padding:{top:180,bottom:260,left:40,right:40},pitch:45})}
+  $('info').hidden=false;$('alt').hidden=nav||routes.length<2;
+  $('eta').textContent=Math.round(r.time/60)+' min';$('km').textContent=r.length.toFixed(1)+' km';
+  const left=Math.round(+$('batt').value-r.length/(+$('range').value||1)*100);
+  $('battTxt').textContent=left<0?'Bateria insuficiente para chegar. Recarregue antes.':`Chegada com cerca de ${left}% de bateria${left<20?' (margem baixa)':''}`;
+  $('battTxt').style.color=left<20?'var(--warn)':'';
+  $('fill').style.width=Math.max(0,Math.min(100,left))+'%';
+}
+
+const mark=(ll,opt)=>new maplibregl.Marker(opt).setLngLat([ll.lng,ll.lat]).addTo(map);
+function setDest(ll){
+  dest={lat:ll.lat,lng:ll.lng};pin?.remove();pin=mark(dest,{color:'#2f45ff'});
+  $('results').replaceChildren();calc();
+}
+let hold;
+map.on('touchstart',e=>{clearTimeout(hold);if(!nav&&e.points.length===1)hold=setTimeout(()=>setDest(e.lngLat),600)});
+for(const ev of ['touchend','touchcancel','movestart'])map.on(ev,()=>clearTimeout(hold));
+map.on('contextmenu',e=>{clearTimeout(hold);if(!nav)setDest(e.lngLat)});
+
+async function search(){
+  const q=$('q').value.trim();if(!q)return;
+  say('Buscando…');
+  const c=me||map.getCenter();
+  try{
+    const u=new URLSearchParams({format:'json',limit:4,countrycodes:'br','accept-language':'pt-BR',q,viewbox:[c.lng-.3,c.lat+.3,c.lng+.3,c.lat-.3].join()});
+    const list=await (await fetch('https://nominatim.openstreetmap.org/search?'+u)).json();
+    say(list.length?'':'Nada encontrado. Inclua a cidade ou segure o dedo no mapa.');
+    $('results').replaceChildren(...list.map(p=>{const b=document.createElement('button');b.textContent=p.display_name;b.onclick=()=>setDest({lat:+p.lat,lng:+p.lon});return b}));
+  }catch{say('A busca falhou. Verifique a internet.')}
+}
+$('find').onclick=search;
+$('q').onkeydown=e=>{if(e.key==='Enter'){e.target.blur();search()}};
+$('cfgBtn').onclick=()=>$('cfg').hidden=!$('cfg').hidden;
+$('home').onclick=()=>{const h=load('home');h?setDest(h):say('Escolha um destino e toque em “Salvar casa”.')};
+$('save').onclick=()=>{store('home',dest);say('Casa salva.')};
+$('alt').onclick=()=>{sel=(sel+1)%routes.length;show()};
+
+const chase=()=>{if(me)map.easeTo({center:[me.lng,me.lat],zoom:17.5,pitch:map.getPitch()?62:0,bearing:head,padding:{top:220,bottom:0,left:0,right:0},duration:900})};
+async function setNav(on){
+  nav=on;follow=true;
+  $('search').hidden=on;$('turn').hidden=!on;$('start').hidden=on;$('save').hidden=on;
+  $('cancel').textContent=on?'Encerrar':'Cancelar';$('alt').hidden=on||routes.length<2;
+  if(on){speak('Rota iniciada');if(me){chase();guide()}try{lock=await navigator.wakeLock.request('screen')}catch{}}
+  else lock?.release();
+}
+$('start').onclick=()=>setNav(true);
+$('cancel').onclick=()=>{if(nav)return setNav(false);req++;dest=null;routes=[];map.getSource('route')?.setData(geo());pin?.remove();$('info').hidden=true;say('')};
+
+function guide(){
+  const r=routes[sel];if(!r)return;
+  let i=0,best=1e9;
+  r.pts.forEach((p,k)=>{const d=meters(me,p);if(d<best){best=d;i=k}});
+  if(meters(me,dest)<30){speak('Você chegou');say('Você chegou.');return setNav(false)}
+  off=best>60?off+1:0;
+  if(off>3&&Date.now()-lastCalc>15000){speak('Recalculando');return calc()}
+  const s=r.steps.find(s=>s.begin_shape_index>i);if(!s)return;
+  const d=meters(me,r.pts[s.begin_shape_index]);
+  $('dist').textContent=d<1000?Math.round(d/10)*10+' m':(d/1000).toFixed(1)+' km';
+  $('instr').textContent=s.instruction;
+  $('arrow').textContent={9:'↗',10:'→',11:'↘',12:'↷',13:'↶',14:'↙',15:'←',16:'↖'}[s.type]||'↑';
+  const key=s.begin_shape_index+(d<50?'now':d<250?'soon':'');
+  if(d<250&&key!==said){said=key;speak(d<50?s.instruction:`Em ${Math.round(d/10)*10} metros, ${s.instruction}`)}
+}
+
+navigator.geolocation?.watchPosition(g=>{
+  if(g.coords.accuracy>100&&me)return;
+  $('kmh').textContent=Math.round((g.coords.speed||0)*3.6);
+  if(g.coords.speed>1&&g.coords.heading!=null)head=g.coords.heading;
+  const first=!me;me={lat:g.coords.latitude,lng:g.coords.longitude};
+  if(!meMark){const el=document.createElement('div');el.className='me';meMark=mark(me,{element:el,rotationAlignment:'map',pitchAlignment:'map'})}
+  meMark.setLngLat([me.lng,me.lat]).setRotation(head);
+  if(first&&!dest)map.easeTo({center:[me.lng,me.lat],zoom:16.5});
+  if(nav){if(follow)chase();guide()}
+},()=>say('Ative a localização para navegar.'),{enableHighAccuracy:true});
+for(const ev of ['dragstart','rotatestart','pitchstart'])map.on(ev,e=>{if(e.originalEvent)follow=false});
+$('center').onclick=()=>{follow=true;me?chase():say('Ainda sem sinal de GPS.')};
+$('view').onclick=()=>{const flat=map.getPitch()>10;map.easeTo({pitch:flat?0:60});$('view').textContent=flat?'3D':'2D'};
+document.addEventListener('visibilitychange',async()=>{if(nav&&!document.hidden)try{lock=await navigator.wakeLock.request('screen')}catch{}});
+
+let marks=load('marks',[]);
+const icons={Buraco:'🕳️',Obra:'🚧',Alagamento:'🌊','Via perigosa':'⛔','Tomada para recarga':'🔌'};
+function drawMark(m){
+  const el=document.createElement('div');el.className='hz';el.textContent=icons[m.k]||'⚠️';
+  const rm=document.createElement('button');rm.textContent='Remover: '+m.k;
+  const c=mark(m.ll,{element:el}).setPopup(new maplibregl.Popup({offset:24}).setDOMContent(rm));
+  rm.onclick=()=>{c.getPopup().remove();c.remove();marks=marks.filter(x=>x!==m);store('marks',marks)};
+}
+marks.forEach(drawMark);
+$('report').onclick=()=>$('marks').hidden=!$('marks').hidden;
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{
+  $('marks').hidden=true;
+  if(!me)return say('Preciso do GPS para marcar.');
+  const m={k:b.dataset.k,ll:me};marks.push(m);store('marks',marks);drawMark(m);say(m.k+' marcado.');
+});
+</script>
+</body>
+</html>
